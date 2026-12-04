@@ -3,7 +3,7 @@
 - Scheduled workflow: `microm-pipeline-cron.yml`, 09:00 / 13:00 / 22:00 Asia/Ho_Chi_Minh.
 - Credentials: `MICROM_MERCHONE_API_USER`, `MICROM_MERCHONE_API_KEY` (Basic Auth, server only).
 - Read-only provider API v1: orders list with pagination, then order details. Full scan refreshes historical statuses.
-- Match `external_id` exactly to Shopify Microm order name. Include persisted Orders mappings for history beyond Shopify's access window. Missing external ID leaves reference blank; ambiguous or unknown nonempty reference stops this provider.
+- Match `external_id` to the Shopify Microm order name, ignoring one leading `#` on either side. Write the Shopify order name to COGS. Include persisted Orders mappings for history beyond Shopify's access window. Missing external ID leaves reference blank. An ambiguous or unknown nonempty reference stops this provider.
 - Sheet: Microm spreadsheet / COGS. Supplier key `PPO...`; legacy `PP0` + 8 digits canonicalizes to `PPO` + digits. Reject duplicate keys.
 - Production and shipping retain EUR values. Total API amount (including tax) writes to N: Chi phí nguồn EUR. J/K USD stay blank without approved FX. Existing approved USD/formulas survive unchanged EUR amounts; source total changes invalidate old USD values.
 - O retains country. No customer contact/address data fetched into Sheet.

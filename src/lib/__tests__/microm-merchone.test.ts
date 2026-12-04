@@ -72,7 +72,7 @@ test("MerchOne refuses duplicate supplier IDs and changed headers", () => {
   assert.throws(() => planMerchOneImport([["wrong"]], []), /headers/);
 });
 
-test("MerchOne adapter reads paginated lists/details and matches exact Shopify names", async () => {
+test("MerchOne adapter matches Shopify names when MerchOne omits the leading #", async () => {
   const previousFetch = globalThis.fetch;
   const names = [
     "MICROM_MERCHONE_API_USER",
@@ -106,7 +106,7 @@ test("MerchOne adapter reads paginated lists/details and matches exact Shopify n
     return Response.json({
       data: {
         order_id: id,
-        external_id: id === "PPO96042231" ? "#TM1023DE" : null,
+        external_id: id === "PPO96042231" ? "TM1023DE" : null,
         status: "Fulfilled",
         created_at: "2026-10-15T03:00:00Z",
         sub_total: { amount: 4.15, currency: "EUR" },
@@ -116,7 +116,9 @@ test("MerchOne adapter reads paginated lists/details and matches exact Shopify n
     });
   };
   try {
-    const result = await fetchMicromMerchOneOrders();
+    const result = await fetchMicromMerchOneOrders([
+      { id: "123", name: "TM1023DE" },
+    ]);
     assert.equal(result.ordersFetched, 2);
     assert.equal(result.matched, 1);
     assert.equal(result.unmapped, 1);
@@ -124,6 +126,10 @@ test("MerchOne adapter reads paginated lists/details and matches exact Shopify n
     assert.equal(result.rows[1][2], "");
     assert.equal(result.rows[0][9], "");
     assert.equal(methods.length, 5);
+    await assert.rejects(
+      fetchMicromMerchOneOrders([{ id: "456", name: "TM1023DE" }]),
+      /Shopify reference is missing or ambiguous/,
+    );
   } finally {
     globalThis.fetch = previousFetch;
     names.forEach((name, i) => {

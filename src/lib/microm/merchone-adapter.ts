@@ -9,6 +9,7 @@ export interface MerchOneSyncData {
 }
 const object = (value: unknown): Json =>
   value && typeof value === "object" ? (value as Json) : {};
+const orderReferenceKey = (name: string) => name.replace(/^#/, "");
 
 async function getJson(
   url: string,
@@ -74,11 +75,14 @@ export async function fetchMicromMerchOneOrders(
         ? String(object(data.links).next)
         : null;
   }
-  const shopify = new Map<string, string[]>();
-  for (const order of storedOrders)
-    shopify.set(order.name, [
-      ...new Set([...(shopify.get(order.name) ?? []), order.id]),
-    ]);
+  const shopify = new Map<string, Map<string, string>>();
+  function indexShopifyOrder(name: string, id: string) {
+    const key = orderReferenceKey(name);
+    const ordersById = shopify.get(key) ?? new Map<string, string>();
+    ordersById.set(id, name);
+    shopify.set(key, ordersById);
+  }
+  for (const order of storedOrders) indexShopifyOrder(order.name, order.id);
   next = `https://${domain}/admin/api/${process.env.SHOPIFY_API_VERSION || "2026-07"}/orders.json?status=any&limit=250&fields=id,name`;
   visited.clear();
   while (next) {
@@ -96,10 +100,7 @@ export async function fetchMicromMerchOneOrders(
       throw Error("Invalid Shopify order collection.");
     for (const raw of data.orders) {
       const order = object(raw);
-      const name = String(order.name);
-      shopify.set(name, [
-        ...new Set([...(shopify.get(name) ?? []), String(order.id)]),
-      ]);
+      indexShopifyOrder(String(order.name), String(order.id));
     }
     next =
       response.headers.get("link")?.match(/<([^>]+)>;\s*rel="next"/)?.[1] ??
@@ -120,10 +121,13 @@ export async function fetchMicromMerchOneOrders(
     const order = object(data.data ?? data);
     if (order.order_id !== id) throw Error("MerchOne detail ID mismatch.");
     const reference = String(order.external_id ?? "");
-    const matches = reference ? (shopify.get(reference) ?? []) : [];
-    if (reference && matches.length !== 1)
+    const matches = reference
+      ? shopify.get(orderReferenceKey(reference))
+      : undefined;
+    if (reference && matches?.size !== 1)
       throw Error(`MerchOne ${id}: Shopify reference is missing or ambiguous.`);
-    if (matches.length) matched++;
+    const match = matches?.entries().next().value;
+    if (match) matched++;
     const money = (field: string): number => {
       const value = object(order[field]);
       if (
@@ -141,7 +145,7 @@ export async function fetchMicromMerchOneOrders(
     rows.push([
       id,
       "",
-      reference,
+      match?.[1] ?? "",
       day,
       day.slice(0, 7),
       String(order.status ?? ""),
@@ -152,11 +156,11 @@ export async function fetchMicromMerchOneOrders(
       "",
       `MerchOne API v1 | Order ${id}`,
       [
-        matches.length
-          ? "Khớp Shopify chính xác"
+        match
+          ? "Đã khớp mã đơn Shopify"
           : "Chưa có external_id Shopify; không tự ghép",
         "Chi phí EUR; chưa quy đổi USD vì chưa có tỷ giá được duyệt",
-        `Shopify ID: ${matches[0] ?? "chưa xác định"}`,
+        `Shopify ID: ${match?.[0] ?? "chưa xác định"}`,
         order.is_test === true ? "Đơn test; chưa ghi nhận chi phí USD" : "",
       ]
         .filter(Boolean)
