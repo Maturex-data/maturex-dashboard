@@ -4,17 +4,13 @@ type Json = Record<string, unknown>;
 export interface MerchOneSyncData {
   rows: (string | number)[][];
   ordersFetched: number;
+  testOrdersSkipped: number;
   matched: number;
   unmapped: number;
 }
 const object = (value: unknown): Json =>
   value && typeof value === "object" ? (value as Json) : {};
 const orderReferenceKey = (name: string) => name.replace(/^#/, "");
-
-const VERIFIED_SHOPIFY_REFERENCES: ReadonlyMap<string, string> = new Map([
-  // The MerchOne package and Shopify fulfillment share a tracking number.
-  ["PPO65251440:TM1103DE-2", "TM1103DE"],
-]);
 
 async function getJson(
   url: string,
@@ -86,6 +82,7 @@ export async function fetchMicromMerchOneOrders(
       .map((order) => orderReferenceKey(String(order.external_id ?? ""))),
   );
   const shopify = new Map<string, Map<string, string>>();
+  const shopifyTracking = new Map<string, Set<string>>();
   function indexShopifyOrder(name: string, id: string) {
     const key = orderReferenceKey(name);
     const ordersById = shopify.get(key) ?? new Map<string, string>();
@@ -93,7 +90,7 @@ export async function fetchMicromMerchOneOrders(
     shopify.set(key, ordersById);
   }
   for (const order of storedOrders) indexShopifyOrder(order.name, order.id);
-  next = `https://${domain}/admin/api/${process.env.SHOPIFY_API_VERSION || "2026-07"}/orders.json?status=any&limit=250&fields=id,name`;
+  next = `https://${domain}/admin/api/${process.env.SHOPIFY_API_VERSION || "2026-07"}/orders.json?status=any&limit=250&fields=id,name,fulfillments`;
   visited.clear();
   while (next) {
     if (
@@ -110,7 +107,23 @@ export async function fetchMicromMerchOneOrders(
       throw Error("Invalid Shopify order collection.");
     for (const raw of data.orders) {
       const order = object(raw);
-      indexShopifyOrder(String(order.name), String(order.id));
+      const id = String(order.id);
+      indexShopifyOrder(String(order.name), id);
+      const tracking = new Set<string>();
+      for (const rawFulfillment of Array.isArray(order.fulfillments)
+        ? order.fulfillments
+        : []) {
+        const fulfillment = object(rawFulfillment);
+        const numbers = Array.isArray(fulfillment.tracking_numbers)
+          ? fulfillment.tracking_numbers
+          : [];
+        for (const number of [fulfillment.tracking_number, ...numbers]) {
+          if (typeof number === "string" && number.trim()) {
+            tracking.add(number.trim());
+          }
+        }
+      }
+      shopifyTracking.set(id, tracking);
     }
     next =
       response.headers.get("link")?.match(/<([^>]+)>;\s*rel="next"/)?.[1] ??
@@ -118,11 +131,13 @@ export async function fetchMicromMerchOneOrders(
   }
   const seen = new Set<string>();
   let matched = 0;
+  let testOrdersSkipped = 0;
   const rows: (string | number)[][] = [];
   for (const entry of orders) {
     const id = String(entry.order_id ?? "");
-    if (!/^PPO\d+$/.test(id) || seen.has(id))
-      throw Error("Missing/duplicate MerchOne supplier ID.");
+    if (!/^PPO\d+T?$/.test(id))
+      throw Error(`MerchOne ${id || "(blank)"}: invalid supplier ID.`);
+    if (seen.has(id)) throw Error(`MerchOne ${id}: duplicate supplier ID.`);
     seen.add(id);
     const { data } = await getJson(
       `https://api.merchone.com/api/v1/orders/${encodeURIComponent(id)}`,
@@ -130,11 +145,35 @@ export async function fetchMicromMerchOneOrders(
     );
     const order = object(data.data ?? data);
     if (order.order_id !== id) throw Error("MerchOne detail ID mismatch.");
+    if (order.is_test === true) {
+      testOrdersSkipped++;
+      continue;
+    }
+    if (!/^PPO\d+$/.test(id))
+      throw Error(`MerchOne ${id}: invalid production supplier ID.`);
     const reference = String(order.external_id ?? "");
     const referenceKey = orderReferenceKey(reference);
     let matches = reference ? shopify.get(referenceKey) : undefined;
-    const verifiedKey = VERIFIED_SHOPIFY_REFERENCES.get(`${id}:${referenceKey}`);
-    if (!matches && verifiedKey) matches = shopify.get(verifiedKey);
+    if (!matches && /^TM\d+[A-Z]{2}-\d+$/.test(referenceKey)) {
+      const baseOrders = shopify.get(referenceKey.replace(/-\d+$/, ""));
+      if (baseOrders?.size === 1) {
+        const [shopifyId] = baseOrders.keys();
+        const tracking = shopifyTracking.get(shopifyId);
+        const packages = Array.isArray(order.packages)
+          ? order.packages.map(object)
+          : [];
+        if (
+          packages.some((pkg) =>
+            [pkg.tracking_number, pkg.last_mile_tracking_number].some(
+              (number) =>
+                typeof number === "string" && tracking?.has(number.trim()),
+            ),
+          )
+        ) {
+          matches = baseOrders;
+        }
+      }
+    }
     if (!matches && referenceKey.endsWith("-v2")) {
       const originalKey = referenceKey.slice(0, -3);
       if (cancelledReferences.has(originalKey)) {
@@ -196,7 +235,6 @@ export async function fetchMicromMerchOneOrders(
             : "Chưa có external_id Shopify; không tự ghép",
         "Chi phí EUR; chưa quy đổi USD vì chưa có tỷ giá được duyệt",
         `Shopify ID: ${linkedOrders.map(([id]) => id).join(", ") || "chưa xác định"}`,
-        order.is_test === true ? "Đơn test; chưa ghi nhận chi phí USD" : "",
       ]
         .filter(Boolean)
         .join(" | "),
@@ -207,7 +245,8 @@ export async function fetchMicromMerchOneOrders(
   return {
     rows,
     ordersFetched: orders.length,
+    testOrdersSkipped,
     matched,
-    unmapped: orders.length - matched,
+    unmapped: rows.length - matched,
   };
 }

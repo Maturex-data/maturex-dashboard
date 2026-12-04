@@ -92,6 +92,7 @@ test("MerchOne matches Shopify references and verified replacement orders", asyn
   let completeCombinedItems = true;
   let numberedReference = false;
   let supplierId = "PPO96042231";
+  let isTestOrder = false;
   globalThis.fetch = async (input, init) => {
     assert.ok(!init?.method || init.method === "GET");
     methods.push(String(input));
@@ -101,7 +102,11 @@ test("MerchOne matches Shopify references and verified replacement orders", asyn
         orders: [
           { id: 123, name: "#TM1023DE" },
           { id: 124, name: "#TM1024DE" },
-          { id: 125, name: "#TM1103DE" },
+          {
+            id: 125,
+            name: "#TM1103DE",
+            fulfillments: [{ tracking_numbers: ["TRACKING-125"] }],
+          },
         ],
       });
     if (url.endsWith("/orders"))
@@ -125,6 +130,10 @@ test("MerchOne matches Shopify references and verified replacement orders", asyn
     return Response.json({
       data: {
         order_id: id,
+        is_test: id === supplierId && isTestOrder,
+        packages: id === "PPO65251440"
+          ? [{ last_mile_tracking_number: "TRACKING-125" }]
+          : [{ tracking_number: "OTHER" }],
         external_id:
           numberedReference && id === supplierId
             ? "TM1103DE-2"
@@ -190,6 +199,17 @@ test("MerchOne matches Shopify references and verified replacement orders", asyn
     await assert.rejects(
       fetchMicromMerchOneOrders(),
       /Shopify reference is missing or ambiguous/,
+    );
+    supplierId = "PPO22900553T";
+    isTestOrder = true;
+    const withoutTestOrder = await fetchMicromMerchOneOrders();
+    assert.equal(withoutTestOrder.testOrdersSkipped, 1);
+    assert.equal(withoutTestOrder.unmapped, 1);
+    assert.ok(withoutTestOrder.rows.every((row) => row[0] !== supplierId));
+    isTestOrder = false;
+    await assert.rejects(
+      fetchMicromMerchOneOrders(),
+      /PPO22900553T.*supplier ID/,
     );
   } finally {
     globalThis.fetch = previousFetch;
