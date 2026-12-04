@@ -72,7 +72,7 @@ test("MerchOne refuses duplicate supplier IDs and changed headers", () => {
   assert.throws(() => planMerchOneImport([["wrong"]], []), /headers/);
 });
 
-test("MerchOne adapter matches Shopify names when MerchOne omits the leading #", async () => {
+test("MerchOne matches Shopify references and verified replacement orders", async () => {
   const previousFetch = globalThis.fetch;
   const names = [
     "MICROM_MERCHONE_API_USER",
@@ -86,6 +86,8 @@ test("MerchOne adapter matches Shopify names when MerchOne omits the leading #",
       ? "microm.myshopify.com"
       : "fixture";
   const methods: string[] = [];
+  let revision = false;
+  let originalCancelled = true;
   globalThis.fetch = async (input, init) => {
     assert.ok(!init?.method || init.method === "GET");
     methods.push(String(input));
@@ -99,14 +101,24 @@ test("MerchOne adapter matches Shopify names when MerchOne omits the leading #",
       });
     if (url.includes("page=2"))
       return Response.json({
-        data: [{ order_id: "PPO80953859", country: "DE" }],
+        data: [
+          {
+            order_id: "PPO80953859",
+            country: "DE",
+            external_id: revision ? "TM1023DE" : null,
+            status: originalCancelled ? "Cancelled" : "Fulfilled",
+          },
+        ],
         links: { next: null },
       });
     const id = url.split("/").at(-1);
     return Response.json({
       data: {
         order_id: id,
-        external_id: id === "PPO96042231" ? "TM1023DE" : null,
+        external_id:
+          id === "PPO96042231"
+            ? (revision ? "TM1023DE-v2" : "TM1023DE")
+            : (revision ? "TM1023DE" : null),
         status: "Fulfilled",
         created_at: "2026-10-15T03:00:00Z",
         sub_total: { amount: 4.15, currency: "EUR" },
@@ -128,6 +140,14 @@ test("MerchOne adapter matches Shopify names when MerchOne omits the leading #",
     assert.equal(methods.length, 5);
     await assert.rejects(
       fetchMicromMerchOneOrders([{ id: "456", name: "TM1023DE" }]),
+      /Shopify reference is missing or ambiguous/,
+    );
+    revision = true;
+    const replacement = await fetchMicromMerchOneOrders();
+    assert.equal(replacement.rows[0][2], "#TM1023DE");
+    originalCancelled = false;
+    await assert.rejects(
+      fetchMicromMerchOneOrders(),
       /Shopify reference is missing or ambiguous/,
     );
   } finally {
