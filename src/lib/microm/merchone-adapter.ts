@@ -75,6 +75,11 @@ export async function fetchMicromMerchOneOrders(
         ? String(object(data.links).next)
         : null;
   }
+  const cancelledReferences = new Set(
+    orders
+      .filter((order) => String(order.status).toLowerCase() === "cancelled")
+      .map((order) => orderReferenceKey(String(order.external_id ?? ""))),
+  );
   const shopify = new Map<string, Map<string, string>>();
   function indexShopifyOrder(name: string, id: string) {
     const key = orderReferenceKey(name);
@@ -121,9 +126,14 @@ export async function fetchMicromMerchOneOrders(
     const order = object(data.data ?? data);
     if (order.order_id !== id) throw Error("MerchOne detail ID mismatch.");
     const reference = String(order.external_id ?? "");
-    const matches = reference
-      ? shopify.get(orderReferenceKey(reference))
-      : undefined;
+    const referenceKey = orderReferenceKey(reference);
+    let matches = reference ? shopify.get(referenceKey) : undefined;
+    if (!matches && referenceKey.endsWith("-v2")) {
+      const originalKey = referenceKey.slice(0, -3);
+      if (cancelledReferences.has(originalKey)) {
+        matches = shopify.get(originalKey);
+      }
+    }
     if (reference && matches?.size !== 1)
       throw Error(`MerchOne ${id}: Shopify reference is missing or ambiguous.`);
     const match = matches?.entries().next().value;
