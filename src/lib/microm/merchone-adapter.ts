@@ -134,10 +134,26 @@ export async function fetchMicromMerchOneOrders(
         matches = shopify.get(originalKey);
       }
     }
-    if (reference && matches?.size !== 1)
+    let linkedOrders = matches?.size === 1 ? [...matches] : [];
+    if (!matches && /^TM\d+[A-Z]{2}-#?TM\d+[A-Z]{2}$/.test(referenceKey)) {
+      const keys = referenceKey.split("-").map(orderReferenceKey);
+      const items = Array.isArray(order.items) ? order.items.map(object) : [];
+      const itemKeys = new Set(
+        items.map((item) =>
+          orderReferenceKey(String(item.external_id ?? "")).replace(/-\d+$/, ""),
+        ),
+      );
+      if (itemKeys.size === 2 && keys.every((key) => itemKeys.has(key))) {
+        const candidates = keys.map((key) => shopify.get(key));
+        if (candidates.every((candidate) => candidate?.size === 1)) {
+          const links = candidates.flatMap((candidate) => [...(candidate ?? [])]);
+          if (links[0]?.[0] !== links[1]?.[0]) linkedOrders = links;
+        }
+      }
+    }
+    if (reference && linkedOrders.length === 0)
       throw Error(`MerchOne ${id}: Shopify reference is missing or ambiguous.`);
-    const match = matches?.entries().next().value;
-    if (match) matched++;
+    if (linkedOrders.length) matched++;
     const money = (field: string): number => {
       const value = object(order[field]);
       if (
@@ -155,7 +171,7 @@ export async function fetchMicromMerchOneOrders(
     rows.push([
       id,
       "",
-      match?.[1] ?? "",
+      linkedOrders.map(([, name]) => name).join(", "),
       day,
       day.slice(0, 7),
       String(order.status ?? ""),
@@ -166,11 +182,13 @@ export async function fetchMicromMerchOneOrders(
       "",
       `MerchOne API v1 | Order ${id}`,
       [
-        match
-          ? "Đã khớp mã đơn Shopify"
-          : "Chưa có external_id Shopify; không tự ghép",
+        linkedOrders.length === 2
+          ? "Đơn gộp; ghi chi phí một lần theo mã đơn MerchOne"
+          : linkedOrders.length === 1
+            ? "Đã khớp mã đơn Shopify"
+            : "Chưa có external_id Shopify; không tự ghép",
         "Chi phí EUR; chưa quy đổi USD vì chưa có tỷ giá được duyệt",
-        `Shopify ID: ${match?.[0] ?? "chưa xác định"}`,
+        `Shopify ID: ${linkedOrders.map(([id]) => id).join(", ") || "chưa xác định"}`,
         order.is_test === true ? "Đơn test; chưa ghi nhận chi phí USD" : "",
       ]
         .filter(Boolean)

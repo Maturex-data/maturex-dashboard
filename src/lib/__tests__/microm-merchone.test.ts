@@ -88,12 +88,19 @@ test("MerchOne matches Shopify references and verified replacement orders", asyn
   const methods: string[] = [];
   let revision = false;
   let originalCancelled = true;
+  let combined = false;
+  let completeCombinedItems = true;
   globalThis.fetch = async (input, init) => {
     assert.ok(!init?.method || init.method === "GET");
     methods.push(String(input));
     const url = String(input);
     if (url.includes("myshopify.com"))
-      return Response.json({ orders: [{ id: 123, name: "#TM1023DE" }] });
+      return Response.json({
+        orders: [
+          { id: 123, name: "#TM1023DE" },
+          { id: 124, name: "#TM1024DE" },
+        ],
+      });
     if (url.endsWith("/orders"))
       return Response.json({
         data: [{ order_id: "PPO96042231", country: "DE" }],
@@ -116,9 +123,14 @@ test("MerchOne matches Shopify references and verified replacement orders", asyn
       data: {
         order_id: id,
         external_id:
-          id === "PPO96042231"
+          combined && id === "PPO96042231"
+            ? "TM1023DE-TM1024DE"
+            : id === "PPO96042231"
             ? (revision ? "TM1023DE-v2" : "TM1023DE")
             : (revision ? "TM1023DE" : null),
+        items: completeCombinedItems
+          ? [{ external_id: "TM1023DE-1" }, { external_id: "TM1024DE-1" }]
+          : [{ external_id: "TM1023DE-1" }],
         status: "Fulfilled",
         created_at: "2026-10-15T03:00:00Z",
         sub_total: { amount: 4.15, currency: "EUR" },
@@ -146,6 +158,20 @@ test("MerchOne matches Shopify references and verified replacement orders", asyn
     const replacement = await fetchMicromMerchOneOrders();
     assert.equal(replacement.rows[0][2], "#TM1023DE");
     originalCancelled = false;
+    await assert.rejects(
+      fetchMicromMerchOneOrders(),
+      /Shopify reference is missing or ambiguous/,
+    );
+    revision = false;
+    combined = true;
+    const shipment = await fetchMicromMerchOneOrders();
+    assert.equal(shipment.matched, 1);
+    const shipmentRows = shipment.rows.filter((row) => row[0] === "PPO96042231");
+    assert.equal(shipmentRows.length, 1);
+    assert.equal(shipmentRows[0][2], "#TM1023DE, #TM1024DE");
+    assert.equal(shipmentRows[0][13], 9.69);
+    assert.equal(planMerchOneImport([header], shipmentRows).added, 1);
+    completeCombinedItems = false;
     await assert.rejects(
       fetchMicromMerchOneOrders(),
       /Shopify reference is missing or ambiguous/,
