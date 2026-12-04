@@ -11,6 +11,11 @@ const object = (value: unknown): Json =>
   value && typeof value === "object" ? (value as Json) : {};
 const orderReferenceKey = (name: string) => name.replace(/^#/, "");
 
+const VERIFIED_SHOPIFY_REFERENCES: ReadonlyMap<string, string> = new Map([
+  // The MerchOne package and Shopify fulfillment share a tracking number.
+  ["PPO65251440:TM1103DE-2", "TM1103DE"],
+]);
+
 async function getJson(
   url: string,
   headers: Record<string, string>,
@@ -128,6 +133,8 @@ export async function fetchMicromMerchOneOrders(
     const reference = String(order.external_id ?? "");
     const referenceKey = orderReferenceKey(reference);
     let matches = reference ? shopify.get(referenceKey) : undefined;
+    const verifiedKey = VERIFIED_SHOPIFY_REFERENCES.get(`${id}:${referenceKey}`);
+    if (!matches && verifiedKey) matches = shopify.get(verifiedKey);
     if (!matches && referenceKey.endsWith("-v2")) {
       const originalKey = referenceKey.slice(0, -3);
       if (cancelledReferences.has(originalKey)) {

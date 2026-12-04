@@ -90,6 +90,8 @@ test("MerchOne matches Shopify references and verified replacement orders", asyn
   let originalCancelled = true;
   let combined = false;
   let completeCombinedItems = true;
+  let numberedReference = false;
+  let supplierId = "PPO96042231";
   globalThis.fetch = async (input, init) => {
     assert.ok(!init?.method || init.method === "GET");
     methods.push(String(input));
@@ -99,11 +101,12 @@ test("MerchOne matches Shopify references and verified replacement orders", asyn
         orders: [
           { id: 123, name: "#TM1023DE" },
           { id: 124, name: "#TM1024DE" },
+          { id: 125, name: "#TM1103DE" },
         ],
       });
     if (url.endsWith("/orders"))
       return Response.json({
-        data: [{ order_id: "PPO96042231", country: "DE" }],
+        data: [{ order_id: supplierId, country: "DE" }],
         links: { next: "https://api.merchone.com/api/v1/orders?page=2" },
       });
     if (url.includes("page=2"))
@@ -123,7 +126,9 @@ test("MerchOne matches Shopify references and verified replacement orders", asyn
       data: {
         order_id: id,
         external_id:
-          combined && id === "PPO96042231"
+          numberedReference && id === supplierId
+            ? "TM1103DE-2"
+            : combined && id === "PPO96042231"
             ? "TM1023DE-TM1024DE"
             : id === "PPO96042231"
             ? (revision ? "TM1023DE-v2" : "TM1023DE")
@@ -172,6 +177,16 @@ test("MerchOne matches Shopify references and verified replacement orders", asyn
     assert.equal(shipmentRows[0][13], 9.69);
     assert.equal(planMerchOneImport([header], shipmentRows).added, 1);
     completeCombinedItems = false;
+    await assert.rejects(
+      fetchMicromMerchOneOrders(),
+      /Shopify reference is missing or ambiguous/,
+    );
+    combined = false;
+    numberedReference = true;
+    supplierId = "PPO65251440";
+    const verifiedShipment = await fetchMicromMerchOneOrders();
+    assert.equal(verifiedShipment.rows[0][2], "#TM1103DE");
+    supplierId = "PPO96042231";
     await assert.rejects(
       fetchMicromMerchOneOrders(),
       /Shopify reference is missing or ambiguous/,
