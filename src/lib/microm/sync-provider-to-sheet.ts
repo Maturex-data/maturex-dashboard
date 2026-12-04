@@ -155,6 +155,7 @@ export async function runMicromProviderToSheetSync(
       sourcesSummary.merchone = {
         success: true,
         ordersFetched: merchone.ordersFetched,
+        testOrdersSkipped: merchone.testOrdersSkipped,
         matched: merchone.matched,
         unmapped: merchone.unmapped,
         added: written.added,
