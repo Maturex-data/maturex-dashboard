@@ -24,6 +24,7 @@ import {
 import { type DriveRun, EcDriveSyncHistory } from "./ec-drive-sync-history";
 import { EcShopifyPayoutSyncCard } from "./ec-shopify-payout-sync-card";
 import { EcShopifyRawSyncCard } from "./ec-shopify-raw-sync-card";
+import { MicromShopifyPayoutsSyncCard } from "./microm-shopify-payouts-sync-card";
 
 const sources = ["Orders", "COGS", "Ads", "Payouts"];
 
@@ -258,6 +259,7 @@ export function EcDriveSync({
 
       <EcShopifyPayoutSyncCard connected={driveHealth === "connected"} />
       <EcShopifyRawSyncCard connected={driveHealth === "connected"} />
+      <MicromShopifyPayoutsSyncCard connected={driveHealth === "connected"} />
       <EcAirwallexBankSyncCard connected={driveHealth === "connected"} />
 
       {/* Main Workspace Grid: Controls & History */}
